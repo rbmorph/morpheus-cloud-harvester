@@ -707,6 +707,24 @@ class HarvesterVolumesSpec extends Specification {
         result.errors?.error?.contains('Unable to determine volume type')
     }
 
+    def "deleteHarvesterVolume with Force Delete reports success when Harvester can't remove the volume"() {
+        given:
+        def mocks = buildDeleteContextMocks()
+        def volumes = new HarvesterVolumes(mocks.context)
+        volumes.setComputeServerGroup(Mock(ComputeServerGroup))
+
+        def vType = new StorageVolumeType(id: 5L)
+        def volume = new StorageVolume(id: 1L, name: 'pvc-a')
+        volume.type = vType
+        mocks.storageVolumeTypeService.get(5L) >> null
+
+        when:
+        def result = volumes.deleteHarvesterVolume(volume, Mock(ComputeServer), true)
+
+        then:
+        result.success
+    }
+
     def "deleteHarvesterVolume returns error for unsupported volume type"() {
         given:
         def mocks = buildDeleteContextMocks()

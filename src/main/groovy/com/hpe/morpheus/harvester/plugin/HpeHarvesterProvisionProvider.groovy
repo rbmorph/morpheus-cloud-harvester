@@ -497,13 +497,19 @@ class HpeHarvesterProvisionProvider extends AbstractProvisionProvider implements
 	@Override
 	ServiceResponse removeWorkload(Workload workload, Map opts) {
 		try {
-			log.info "HpeHarvesterProvisionProvider: removeWorkload called for workload ${workload.name}"
+			boolean force = CommonUtils.isForceDelete(opts)
+			log.info "HpeHarvesterProvisionProvider: removeWorkload called for workload ${workload.name} " +
+					"(force delete: ${force}, option keys: ${opts?.keySet()})"
 			ComputeServer server = workload.getServer()
-			// Use VirtualMachineDeletion to delete the server
+			// Use VirtualMachineDeletion to delete the server. With Force Delete, anything that can't be found or
+			// removed in Harvester is skipped so the instance is still removed from Morpheus.
 			def vmDeletion = new VirtualMachineDeletion(context)
-			return vmDeletion.deleteServer(server)
+			return vmDeletion.deleteServer(server, force)
 		} catch (Exception e) {
 			log.error "HpeHarvesterProvisionProvider: Error in removeWorkload: ${e.message}", e
+			if (CommonUtils.isForceDelete(opts)) {
+				return new ServiceResponse(true, "Force delete: removed from Morpheus only (${e.message})", null, null)
+			}
 			return new ServiceResponse(false, "Error in removeWorkload: ${e.message}", null, null)
 		}
 	}

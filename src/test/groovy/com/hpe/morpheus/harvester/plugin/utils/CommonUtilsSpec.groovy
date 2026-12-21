@@ -494,4 +494,15 @@ class CommonUtilsSpec extends Specification {
         CommonUtils.harvesterGuestMemoryMi(256L) == 256L
         CommonUtils.harvesterGuestMemoryMi(128L) == 128L
     }
+
+    def "isForceDelete reads the Force Delete option"() {
+        expect:
+        CommonUtils.isForceDelete([force: true])
+        CommonUtils.isForceDelete([force: 'on'])
+        CommonUtils.isForceDelete([forceDelete: 'true'])
+        CommonUtils.isForceDelete([config: [force: 'true']])
+        !CommonUtils.isForceDelete([force: false])
+        !CommonUtils.isForceDelete([:])
+        !CommonUtils.isForceDelete(null)
+    }
 }

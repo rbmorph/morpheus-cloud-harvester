@@ -603,7 +603,55 @@ class VirtualMachineDeletionSpec extends Specification {
 
         then:
         !response.success
-        response.msg == 'No namespace found for VM deletion'
+        response.msg.contains('no Harvester namespace')
+        response.msg.contains('Force Delete')
+    }
+
+    def "deleteServer with Force Delete succeeds when the namespace is missing"() {
+        given:
+        def server = Mock(ComputeServer)
+        server.name >> 'vm1'
+        server.getConfigProperty('project') >> null
+
+        when:
+        def response = deletion.deleteServer(server, true)
+
+        then:
+        response.success
+        response.msg.contains('removed from Morpheus only')
+    }
+
+    def "deleteServer with Force Delete succeeds when the Harvester connection is gone"() {
+        given:
+        GroovySpy(CommonUtils, global: true)
+        CommonUtils.getServerGroupId(_ as ComputeServer, _ as MorpheusContext) >> null
+
+        def server = Mock(ComputeServer)
+        server.name >> 'vm1'
+        server.getConfigProperty('project') >> [name: 'ns1']
+
+        when:
+        def response = deletion.deleteServer(server, true)
+
+        then:
+        response.success
+        response.msg.contains('removed from Morpheus only')
+    }
+
+    def "deleteServer with Force Delete succeeds when an exception is thrown"() {
+        given:
+        GroovySpy(CommonUtils, global: true)
+        CommonUtils.getServerGroupId(_ as ComputeServer, _ as MorpheusContext) >> { throw new RuntimeException('lookup failed') }
+
+        def server = Mock(ComputeServer)
+        server.name >> 'vm1'
+        server.getConfigProperty('project') >> [name: 'ns1']
+
+        when:
+        def response = deletion.deleteServer(server, true)
+
+        then:
+        response.success
     }
 
     def "deleteServer returns failure when server group lookup fails"() {
@@ -627,7 +675,7 @@ class VirtualMachineDeletionSpec extends Specification {
 
         then:
         !response.success
-        response.msg == 'No server group found for VM deletion'
+        response.msg.contains('Harvester connection for the VM was not found')
     }
 
     def "deleteServer returns failure when vm deletion step fails"() {
@@ -657,7 +705,7 @@ class VirtualMachineDeletionSpec extends Specification {
 
         then:
         !response.success
-        response.msg == 'Failed to delete VirtualMachine'
+        response.msg.contains("Harvester didn't delete the VirtualMachine")
     }
 
     def "deleteServer success for linux triggers secret cleanup"() {
@@ -853,7 +901,7 @@ class VirtualMachineDeletionSpec extends Specification {
 
         then:
         !response.success
-        response.msg.contains('Exception during VM removal')
+        response.msg.contains('error during VM removal')
     }
 
     def "deleteVirtualMachine should continue polling on non-404 errors and timeout successfully"() {

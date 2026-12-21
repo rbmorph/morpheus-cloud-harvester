@@ -14,6 +14,27 @@ import java.io.IOException
 @Slf4j
 class CommonUtils {
 
+    /** Option keys Morpheus may use for the Force Delete choice when an instance or server is deleted */
+    static final List<String> FORCE_DELETE_KEYS = ['force', 'forceDelete', 'forceRemove', 'forceRemoveServer']
+
+    /**
+     * Whether Force Delete was chosen, from the options Morpheus passes to removeWorkload (top level, or under
+     * config / deleteOptions / removeOptions)
+     */
+    static boolean isForceDelete(Map opts) {
+        if (!opts) return false
+        List<Map> scopes = [opts]
+        ['config', 'deleteOptions', 'removeOptions'].each { String k ->
+            if (opts[k] instanceof Map) scopes << (opts[k] as Map)
+        }
+        return scopes.any { Map m ->
+            FORCE_DELETE_KEYS.any { String k ->
+                def v = m[k]
+                v == true || v?.toString()?.toLowerCase() in ['true', 'on', '1', 'yes']
+            }
+        }
+    }
+
     /** Memory Harvester reserves for VM overhead (its default harvesterhci.io/reservedMemory). */
     static final long HARVESTER_RESERVED_MEMORY_MI = 100L
 

@@ -351,6 +351,22 @@ class HarvesterVolumes {
      * @return ServiceResponse indicating success or failure
      */
     ServiceResponse deleteHarvesterVolume(StorageVolume volume, ComputeServer server, boolean force) {
+        ServiceResponse result
+        try {
+            result = deleteHarvesterVolumeOnce(volume, server)
+        } catch (Exception e) {
+            log.error "Exception while deleting volume ${volume?.name}: ${e.message}", e
+            result = ServiceResponse.error("Exception during volume deletion: ${e.message}".toString())
+        }
+        if (!result.success && force) {
+            log.warn "Force delete: volume ${volume?.name} couldn't be removed from Harvester (${result.msg ?: result.errors}) - " +
+                    "removing it from Morpheus only"
+            return ServiceResponse.success(volume)
+        }
+        return result
+    }
+
+    private ServiceResponse deleteHarvesterVolumeOnce(StorageVolume volume, ComputeServer server) {
         log.info "Starting deletion process for volume: ${volume.id}, name ${volume.name}"
 
         // Get the volume type to determine which API to call

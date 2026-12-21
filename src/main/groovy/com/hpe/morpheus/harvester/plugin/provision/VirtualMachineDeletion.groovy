@@ -4,6 +4,7 @@ package com.hpe.morpheus.harvester.plugin.provision
 
 import com.hpe.morpheus.harvester.plugin.apihelper.HarvesterApiClient
 import com.hpe.morpheus.harvester.plugin.utils.CommonUtils
+import com.hpe.morpheus.harvester.plugin.utils.DBUtils
 import com.hpe.morpheus.harvester.plugin.utils.HarvesterConstants
 import com.morpheusdata.core.MorpheusContext
 import com.morpheusdata.model.ComputeServer
@@ -27,14 +28,17 @@ class VirtualMachineDeletion {
     /**
      * Deletes a server by removing the associated VM from Harvester
      * @param server the ComputeServer to be deleted
+     * @param force Force Delete: when something can't be found or removed in Harvester (no namespace, no
+     *        connection, the API refuses), skip it and report success so Morpheus still removes its records
      * @return ServiceResponse indicating success or failure of the deletion operation
      */
-    ServiceResponse deleteServer(ComputeServer server) {
-        log.info "VirtualMachineDeletion: deleteServer called for server ${server}"
+    ServiceResponse deleteServer(ComputeServer server, boolean force = false) {
+        log.info "VirtualMachineDeletion: deleteServer called for server ${server} (force: ${force})"
 
         try {
             String vmName = server.name
-            String namespace = server.getConfigProperty("project")?.name
+            // The namespace is recorded on the server; older or imported servers may only have it as their resource pool
+            String namespace = DBUtils.namespaceForServer(morpheusContext, server)
             String vmUuid = server.uuid
 
             if (!vmName) {
@@ -44,15 +48,15 @@ class VirtualMachineDeletion {
 
             if (!namespace) {
                 log.warn "No namespace found for VM ${vmName}, cannot delete VM"
-                return new ServiceResponse(false, "No namespace found for VM deletion", null, null)
+                return failOrSkip(force, vmName, "no Harvester namespace is recorded for the VM. Use Force Delete to remove it from Morpheus only")
             }
 
             log.info "Removing VM: ${vmName} from namespace: ${namespace} with UUID: ${vmUuid}"
             def serverGroupId = CommonUtils.getServerGroupId(server, morpheusContext)
-            ComputeServerGroup serverGroup = morpheusContext.services.cluster.get(serverGroupId.toLong())
+            ComputeServerGroup serverGroup = serverGroupId ? morpheusContext.services.cluster.get(serverGroupId.toLong()) : null
             if (!serverGroup) {
                 log.error "No server group found for VM ${vmName}"
-                return new ServiceResponse(false, "No server group found for VM deletion", null, null)
+                return failOrSkip(force, vmName, "the Harvester connection for the VM was not found. Use Force Delete to remove it from Morpheus only")
             }
 
             // Create Harvester API client
@@ -87,7 +91,7 @@ class VirtualMachineDeletion {
             boolean vmDeleted = deleteVirtualMachine(harvesterApiClient, namespace, vmName)
             if (!vmDeleted) {
                 log.error "Failed to delete VirtualMachine ${vmName}"
-                return new ServiceResponse(false, "Failed to delete VirtualMachine", null, null)
+                return failOrSkip(force, vmName, "Harvester didn't delete the VirtualMachine. Use Force Delete to remove it from Morpheus only")
             }
 
             // Step 2: Check and Delete the VirtualMachineInstance (VMI)
@@ -122,8 +126,20 @@ class VirtualMachineDeletion {
 
         } catch (Exception e) {
             log.error "Exception during VM removal for server ${server?.name}: ${e.message}", e
-            return new ServiceResponse(false, "Exception during VM removal: ${e.message}", null, null)
+            return failOrSkip(force, server?.name, "error during VM removal: ${e.message}")
         }
+    }
+
+    /**
+     * Without force: the deletion fails with the reason. With Force Delete: the problem is logged and the deletion
+     * reports success, so Morpheus removes the instance and server even though Harvester was not cleaned up.
+     */
+    static ServiceResponse failOrSkip(boolean force, String vmName, String reason) {
+        if (force) {
+            log.warn "Force delete of ${vmName}: ${reason} - removing it from Morpheus only"
+            return new ServiceResponse(true, "Force delete: ${vmName} removed from Morpheus only (${reason})".toString(), null, null)
+        }
+        return new ServiceResponse(false, "Unable to delete VM ${vmName}: ${reason}".toString(), null, null)
     }
 
     /**

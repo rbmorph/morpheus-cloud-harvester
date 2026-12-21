@@ -1727,6 +1727,26 @@ class HpeHarvesterProvisionProviderSpec extends Specification {
         response.data.finalized == true
     }
 
+    def "removeWorkload passes Force Delete on to VirtualMachineDeletion"() {
+        given:
+        def server = Mock(ComputeServer)
+        def workload = Mock(Workload) {
+            getName() >> 'remove-wl'
+            getServer() >> server
+        }
+
+        GroovyMock(com.hpe.morpheus.harvester.plugin.provision.VirtualMachineDeletion, global: true)
+        def vmDeletion = Mock(com.hpe.morpheus.harvester.plugin.provision.VirtualMachineDeletion)
+        1 * new com.hpe.morpheus.harvester.plugin.provision.VirtualMachineDeletion(morpheusContext) >> vmDeletion
+        1 * vmDeletion.deleteServer(server, true) >> ServiceResponse.success()
+
+        when:
+        def response = provider.removeWorkload(workload, [force: 'true'])
+
+        then:
+        response.success
+    }
+
     def "removeWorkload should delegate to VirtualMachineDeletion with workload server"() {
         given:
         def server = Mock(ComputeServer)
@@ -1738,7 +1758,7 @@ class HpeHarvesterProvisionProviderSpec extends Specification {
         GroovyMock(com.hpe.morpheus.harvester.plugin.provision.VirtualMachineDeletion, global: true)
         def vmDeletion = Mock(com.hpe.morpheus.harvester.plugin.provision.VirtualMachineDeletion)
         1 * new com.hpe.morpheus.harvester.plugin.provision.VirtualMachineDeletion(morpheusContext) >> vmDeletion
-        1 * vmDeletion.deleteServer(server) >> ServiceResponse.success([removed: true])
+        1 * vmDeletion.deleteServer(server, false) >> ServiceResponse.success([removed: true])
 
         when:
         def response = provider.removeWorkload(workload, [reason: 'cleanup'])
