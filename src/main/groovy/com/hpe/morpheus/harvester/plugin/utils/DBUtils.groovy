@@ -27,9 +27,8 @@ class DBUtils {
 
   static CloudPool getClusterResourcePool(MorpheusContext morpheusContext, ComputeServerGroup serverGroup) {
         try {
+            // identified by its category (it carries the connection key); no longer linked to a cluster record
             CloudPool resourcePool = morpheusContext.services.cloud.pool.find(new DataQuery().withFilters(
-                    new DataFilter('serverGroup',  serverGroup),
-                    new DataFilter('name',  serverGroup.name),
                     new DataFilter('type',  HarvesterConstants.RESOURCE_POOL_TYPE_DEFAULT),
                     new DataFilter('category',  "${HarvesterConstants.CATEGORY_DEFAULT_RESOURCE_POOL_PREFIX}${serverGroup.id}".toString())
             ))
@@ -132,15 +131,18 @@ class DBUtils {
         try {
             CloudPool resourcePool = getClusterResourcePool(morpheusContext, serverGroup)
             if(!resourcePool) {
+                // The cluster-wide pool: hidden and inactive (namespaces are the pools offered when provisioning);
+                // networks and datastores fall back to it. It belongs to the cloud, not to a cluster record.
                 def addConfig = [
-                        active     : true,
+                        active     : false,
+                        hidden     : true,
+                        removable  : false,
                         name       : serverGroup.name,
                         type       : HarvesterConstants.RESOURCE_POOL_TYPE_DEFAULT,
                         cloud      : serverGroup.cloud,
                         owner      : serverGroup.owner,
-                        refType    : HarvesterConstants.COMPUTE_SERVER_GROUP,
-                        refId     :  serverGroup.id,
-                        serverGroup: serverGroup,
+                        refType    : HarvesterConstants.COMPUTE_ZONE,
+                        refId     :  serverGroup.cloud?.id,
                         code       : "${HarvesterConstants.CATEGORY_DEFAULT_RESOURCE_POOL_PREFIX}${serverGroup.id}",
                         category   : "${HarvesterConstants.CATEGORY_DEFAULT_RESOURCE_POOL_PREFIX}${serverGroup.id}",
                 ]
@@ -294,16 +296,14 @@ class DBUtils {
         if (category?.startsWith(HarvesterConstants.CATEGORY_NAMESPACE_CLUSTER_PREFIX)) {
             String id = category.substring(HarvesterConstants.CATEGORY_NAMESPACE_CLUSTER_PREFIX.length())
             if (id.isLong()) {
-                ComputeServerGroup connection = morpheusContext.services.cluster.get(id.toLong())
+                ComputeServerGroup connection = HarvesterConnections.byId(morpheusContext, (id.toLong()) as Long)
                 if (connection) {
                     return connection
                 }
             }
         }
         if (pool.cloud?.id) {
-            return morpheusContext.services.cluster.find(new DataQuery().withFilters(
-                    new DataFilter('category', "${HarvesterConstants.CATEGORY_CLOUD_CLUSTER_PREFIX}${pool.cloud.id}".toString())
-            ))
+            return HarvesterConnections.forCloudId(morpheusContext, pool.cloud.id)
         }
         return null
     }

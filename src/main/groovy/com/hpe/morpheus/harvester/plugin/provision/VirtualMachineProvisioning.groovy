@@ -1,5 +1,6 @@
 package com.hpe.morpheus.harvester.plugin.provision
 
+import com.hpe.morpheus.harvester.plugin.utils.HarvesterConnections
 import com.hpe.morpheus.harvester.plugin.utils.CpuTopology
 import com.hpe.morpheus.harvester.plugin.auth.AuthManager
 
@@ -102,7 +103,7 @@ class VirtualMachineProvisioning {
                 log.warn("VirtualMachineProvisioning: afterConvertToManaged - no serverGroup found for server ${vmName}, skipping sourceImage assignment")
                 return new ServiceResponse<AfterConvertToManagedResponse>(success: true, data: new AfterConvertToManagedResponse())
             }
-            ComputeServerGroup serverGroup = morpheusContext.services.cluster.get(serverGroupId)
+            ComputeServerGroup serverGroup = HarvesterConnections.byId(morpheusContext, (serverGroupId) as Long)
             HarvesterApiClient apiClient = new HarvesterApiClient(serverGroup)
 
             // Step 4: Fetch VM from Harvester and extract the template name label
@@ -2193,7 +2194,7 @@ class VirtualMachineProvisioning {
             ComputeServer server = workload.server
             // Get namespace and serverGroup from server config
             String serverGroupId = CommonUtils.getServerGroupId(server, morpheusContext)
-            ComputeServerGroup serverGroup = morpheusContext.services.cluster.get(serverGroupId.toLong())
+            ComputeServerGroup serverGroup = HarvesterConnections.byId(morpheusContext, (serverGroupId.toLong()) as Long)
             Map serverConfig = server.getConfigMap()
             String namespace = serverConfig?.project?.name
 
@@ -2771,7 +2772,7 @@ class VirtualMachineProvisioning {
             def namespace = server.getConfigProperty("project")?.name
             def vmName = server.name
             String serverGroupId = CommonUtils.getServerGroupId(server, morpheusContext)
-            ComputeServerGroup serverGroup = morpheusContext.services.cluster.get(serverGroupId.toLong())
+            ComputeServerGroup serverGroup = HarvesterConnections.byId(morpheusContext, (serverGroupId.toLong()) as Long)
             // The console connects through the same Harvester API endpoint (and credentials) as every other call,
             // so keep the base path (e.g. /k8s/clusters/local) in the WebSocket URL
             String serviceUrl = AuthManager.normalizeApiUrl(serverGroup?.serviceUrl)

@@ -128,20 +128,25 @@ class NamespacePoolUtilsSpec extends Specification {
 
     def "resolveConnection falls back to the cloud's connection"() {
         given:
+        HarvesterConnections.clearCache()
         def services = Mock(MorpheusServices)
-        def clusterService = Mock(MorpheusSynchronousComputeServerGroupService)
+        def cloudService = Mock(com.morpheusdata.core.synchronous.cloud.MorpheusSynchronousCloudService)
         context.getServices() >> services
-        services.getCluster() >> clusterService
+        services.getCloud() >> cloudService
         def cloud = new Cloud(); cloud.id = 7L
-        def connection = new ComputeServerGroup(id: 55L)
+        def stored = new Cloud(name: 'harv', serviceUrl: 'https://10.0.0.10'); stored.id = 7L
+        stored.accountCredentialLoaded = true
+        stored.setConfigMap([apiKey: 'token-a:b', harvesterConnectionId: '55'])
         def pool = new CloudPool(name: 'other', category: 'something.else', cloud: cloud)
 
         when:
         def result = DBUtils.resolveConnection(context, pool)
 
         then:
-        1 * clusterService.find(_) >> connection
-        result.is(connection)
+        1 * cloudService.get(7L) >> stored
+        result.id == 55L
+        result.serviceUrl == 'https://10.0.0.10'
+        result.serviceToken == 'token-a:b'
     }
 
     def "resolveConnection uses the linked server group of older pools"() {

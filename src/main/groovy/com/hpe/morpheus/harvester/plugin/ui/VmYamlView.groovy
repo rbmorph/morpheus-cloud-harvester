@@ -2,6 +2,7 @@
 
 package com.hpe.morpheus.harvester.plugin.ui
 
+import com.hpe.morpheus.harvester.plugin.utils.HarvesterConnections
 import com.hpe.morpheus.harvester.plugin.apihelper.HarvesterApiClient
 import com.hpe.morpheus.harvester.plugin.utils.DBUtils
 import com.hpe.morpheus.harvester.plugin.utils.HarvesterConstants
@@ -67,6 +68,7 @@ class VmYamlView {
     static void clearCloudCache() {
         CLOUD_IS_HARVESTER.clear()
         CONNECTIONS?.clear()
+        HarvesterConnections.clearCache()
     }
 
     /**
@@ -220,15 +222,14 @@ class VmYamlView {
     private static final Map<Long, List> CONNECTIONS = new java.util.concurrent.ConcurrentHashMap<Long, List>()
 
     static ComputeServerGroup connectionFor(MorpheusContext morpheus, ComputeServer server) {
-        // A Harvester cloud has one connection record: cache it per cloud
+        // A Harvester cloud has one connection (built from the cloud's settings): cache it per cloud
         Long cloudId = server?.cloud?.id
         if (cloudId) {
             List cached = CONNECTIONS.get(cloudId)
             if (cached && (System.currentTimeMillis() - (cached[1] as long)) < CONNECTION_CACHE_TTL_MS) {
                 return cached[0] as ComputeServerGroup
             }
-            ComputeServerGroup byCloud = morpheus.services.cluster.find(new DataQuery().withFilters(
-                    new DataFilter('category', "${HarvesterConstants.CATEGORY_CLOUD_CLUSTER_PREFIX}${cloudId}".toString())))
+            ComputeServerGroup byCloud = HarvesterConnections.forCloudId(morpheus, cloudId)
             if (byCloud) {
                 CONNECTIONS.put(cloudId, [byCloud, System.currentTimeMillis()])
                 return byCloud
@@ -240,8 +241,7 @@ class VmYamlView {
         }
         ComputeServerGroup connection = pool ? DBUtils.resolveConnection(morpheus, pool) : null
         if (!connection && server?.cloud?.id) {
-            connection = morpheus.services.cluster.find(new DataQuery().withFilters(
-                    new DataFilter('category', "${HarvesterConstants.CATEGORY_CLOUD_CLUSTER_PREFIX}${server.cloud.id}".toString())))
+            connection = HarvesterConnections.forCloudId(morpheus, server.cloud.id)
         }
         return connection
     }

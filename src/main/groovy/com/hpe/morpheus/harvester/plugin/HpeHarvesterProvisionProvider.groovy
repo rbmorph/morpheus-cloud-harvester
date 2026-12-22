@@ -2,6 +2,7 @@
 
 package com.hpe.morpheus.harvester.plugin
 
+import com.hpe.morpheus.harvester.plugin.utils.HarvesterConnections
 import com.hpe.morpheus.harvester.plugin.apihelper.NodeApiHelper
 import com.morpheusdata.PrepareHostResponse
 import com.morpheusdata.core.providers.HostProvisionProvider
@@ -63,7 +64,7 @@ class HpeHarvesterProvisionProvider extends AbstractProvisionProvider implements
         response.installAgent = false
         response.noAgent = true
         response.skipNetworkWait = true
-        NodeApiHelper nodeApiHelper = new NodeApiHelper(server.serverGroup)
+        NodeApiHelper nodeApiHelper = new NodeApiHelper(server.serverGroup ?: HarvesterConnections.forServer(context, server))
         def masterNode = nodeApiHelper.getMasterNodeDetails()
         if (masterNode) {
             def hostname = masterNode.hostname

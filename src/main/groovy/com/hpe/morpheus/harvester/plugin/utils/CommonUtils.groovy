@@ -2,6 +2,7 @@
 
 package com.hpe.morpheus.harvester.plugin.utils
 
+import com.morpheusdata.core.MorpheusContext
 import com.morpheusdata.model.ComputeServer
 import com.morpheusdata.model.NetAddress
 import groovy.util.logging.Slf4j
@@ -292,9 +293,18 @@ class CommonUtils {
             if (server?.resourcePool?.serverGroup?.id) {
                 return server.resourcePool.serverGroup.id
             }
-            // namespace pools of a Harvester cloud aren't linked to the connection record: resolve it from the pool
+            // namespace pools of a Harvester cloud aren't linked to a cluster record: resolve it from the pool
             try {
-                return DBUtils.resolveConnection(morpheusContext, server?.resourcePool)?.id
+                Long id = DBUtils.resolveConnection(morpheusContext, server?.resourcePool)?.id
+                if (id) {
+                    return id
+                }
+            } catch (Exception e) {
+                log.warn("Unable to resolve the Harvester connection of server ${server?.name}: ${e.message}")
+            }
+            // otherwise the connection of the server's cloud
+            try {
+                return server?.cloud?.id ? HarvesterConnections.forCloudId(morpheusContext as MorpheusContext, server.cloud.id)?.id : null
             } catch (Exception e) {
                 log.warn("Unable to resolve the Harvester connection of server ${server?.name}: ${e.message}")
                 return null

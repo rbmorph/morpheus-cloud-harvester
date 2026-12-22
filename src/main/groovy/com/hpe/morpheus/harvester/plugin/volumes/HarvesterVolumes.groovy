@@ -1,5 +1,6 @@
 package com.hpe.morpheus.harvester.plugin.volumes
 
+import com.hpe.morpheus.harvester.plugin.utils.HarvesterConnections
 import com.hpe.morpheus.harvester.plugin.provision.CdromHelper
 import com.hpe.morpheus.harvester.plugin.apihelper.HarvesterApiClient
 import com.hpe.morpheus.harvester.plugin.events.HarvesterResourceEvents
@@ -107,7 +108,7 @@ class HarvesterVolumes {
             virtualImage = morpheusContext.services.virtualImage.get(server.sourceImage.id as Long)
             // set the computeServerGroup here using the virtualImage
             if (!this.computeServerGroup && virtualImage?.refId) {
-                ComputeServerGroup serverGroup = morpheusContext.services.cluster.get(virtualImage.refId as Long)
+                ComputeServerGroup serverGroup = HarvesterConnections.byId(morpheusContext, (virtualImage.refId as Long) as Long)
                 this.computeServerGroup = serverGroup
             }
         }
@@ -116,7 +117,7 @@ class HarvesterVolumes {
         else {
             Long serverGroupId = CommonUtils.getServerGroupId(server, morpheusContext)
             if (serverGroupId) {
-                this.computeServerGroup = morpheusContext.services.cluster.get(serverGroupId)
+                this.computeServerGroup = HarvesterConnections.byId(morpheusContext, (serverGroupId) as Long)
                 log.info "Resolved computeServerGroup (id: ${serverGroupId}) from server resource pool"
             } else {
                 log.error "Could not determine computeServerGroup for server: ${server?.id}"
@@ -392,7 +393,7 @@ class HarvesterVolumes {
             if (server) {
                 Long serverGroupId = CommonUtils.getServerGroupId(server, morpheusContext)
                 if (serverGroupId) {
-                    this.computeServerGroup = morpheusContext.services.cluster.get(serverGroupId)
+                    this.computeServerGroup = HarvesterConnections.byId(morpheusContext, (serverGroupId) as Long)
                     log.info "Retrieved compute server group with ID: ${serverGroupId} from server"
                 }
             }
@@ -403,7 +404,7 @@ class HarvesterVolumes {
                         HarvesterConstants.CATEGORY_DATAVOLUME_CLUSTER_PREFIX, '')
                 try {
                     Long clusterId = Long.parseLong(clusterIdStr)
-                    this.computeServerGroup = morpheusContext.services.cluster.get(clusterId)
+                    this.computeServerGroup = HarvesterConnections.byId(morpheusContext, (clusterId) as Long)
                     log.info "Retrieved compute server group with ID: ${clusterId} from volume category"
                 } catch (NumberFormatException e) {
                     log.error "Failed to parse cluster ID from volume category: ${volume.category}"

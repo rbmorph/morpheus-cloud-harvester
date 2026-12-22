@@ -2,6 +2,7 @@
 
 package com.hpe.morpheus.harvester.plugin.datasets
 
+import com.hpe.morpheus.harvester.plugin.utils.HarvesterConnections
 import com.hpe.morpheus.harvester.plugin.HpeHarvesterPlugin
 import com.hpe.morpheus.harvester.plugin.utils.HarvesterConstants
 import com.morpheusdata.core.MorpheusContext
@@ -168,7 +169,7 @@ class HpeHarvesterNodeImageDataSetProvider extends AbstractDatasetProvider<Virtu
     private String lookupClusterName(String clusterId) {
         try {
             if (clusterId?.isLong()) {
-                ComputeServerGroup cluster = morpheusContext.services.cluster.get(clusterId.toLong())
+                ComputeServerGroup cluster = HarvesterConnections.byId(morpheusContext, (clusterId.toLong()) as Long)
                 return cluster?.name
             }
         } catch (Exception e) {

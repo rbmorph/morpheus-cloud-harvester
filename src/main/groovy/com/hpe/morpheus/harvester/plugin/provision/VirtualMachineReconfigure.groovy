@@ -1,5 +1,6 @@
 package com.hpe.morpheus.harvester.plugin.provision
 
+import com.hpe.morpheus.harvester.plugin.utils.HarvesterConnections
 import com.hpe.morpheus.harvester.plugin.apihelper.HarvesterApiClient
 import com.hpe.morpheus.harvester.plugin.apihelper.StorageClassApiHelper
 import com.hpe.morpheus.harvester.plugin.utils.CommonUtils
@@ -63,7 +64,7 @@ class VirtualMachineReconfigure {
         }
 
         String serverGroupId = CommonUtils.getServerGroupId(server, morpheusContext)
-        this.serverGroup = morpheusContext.services.cluster.get(serverGroupId.toLong())
+        this.serverGroup = HarvesterConnections.byId(morpheusContext, (serverGroupId.toLong()) as Long)
         this.vmName = server.getConfigProperty("vmname") ?: server.name
         this.namespace = server.getConfigProperty("project")?.name
 

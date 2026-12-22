@@ -5,11 +5,16 @@ package com.hpe.morpheus.harvester.plugin
 import com.hpe.morpheus.harvester.plugin.apihelper.HarvesterApiClient
 import com.hpe.morpheus.harvester.plugin.sync.HarvesterInventorySync
 import com.hpe.morpheus.harvester.plugin.utils.DBUtils
+import com.hpe.morpheus.harvester.plugin.utils.HarvesterConnections
 import com.hpe.morpheus.harvester.plugin.utils.HarvesterConstants
 import com.morpheusdata.core.MorpheusContext
 import com.morpheusdata.core.MorpheusServices
 import com.morpheusdata.core.synchronous.compute.MorpheusSynchronousComputeServerGroupService
 import com.morpheusdata.core.synchronous.compute.MorpheusSynchronousComputeServerGroupTypeService
+import com.morpheusdata.core.synchronous.compute.MorpheusSynchronousComputeServerService
+import com.morpheusdata.core.synchronous.cloud.MorpheusSynchronousCloudPoolService
+import com.morpheusdata.core.synchronous.cloud.MorpheusSynchronousCloudService
+import com.morpheusdata.model.ComputeServer
 import com.morpheusdata.model.Cloud
 import com.morpheusdata.model.CloudPool
 import com.morpheusdata.model.ComputeServerGroup
@@ -30,6 +35,7 @@ class HpeHarvesterCloudProviderSpec extends Specification {
     HpeHarvesterCloudProvider provider
 
     def setup() {
+        HarvesterConnections.clearCache()
         morpheusContext.getServices() >> services
         services.getCluster() >> clusterService
         clusterService.getType() >> clusterTypeService
@@ -275,59 +281,132 @@ class HpeHarvesterCloudProviderSpec extends Specification {
         'bad creds'   || false
     }
 
-    def "ensureConnection creates the connection record and its resource pool on first use"() {
+    def "ensureConnection saves nothing to Morpheus for a new cloud"() {
         given:
-        def groupType = new ComputeServerGroupType(code: HarvesterConstants.CLUSTER_CODE)
+        def cloudService = Mock(MorpheusSynchronousCloudService)
+        services.getCloud() >> cloudService
         GroovySpy(DBUtils, global: true)
-        ComputeServerGroup created = null
+        def c = cloud([apiKey: 'token-a:b'])
 
         when:
-        def connection = provider.ensureConnection(cloud([apiKey: 'token-a:b']))
+        def connection = provider.ensureConnection(c)
 
         then:
         1 * clusterService.find(_) >> null
-        1 * clusterTypeService.find(_) >> groupType
-        1 * clusterService.create(_) >> { args -> created = args[0]; created.id = 55L; created }
+        0 * clusterService.create(_)
+        0 * clusterService.save(_)
+        0 * clusterService.remove(_)
+        1 * cloudService.save(c) >> c
         1 * DBUtils.createDefaultResourcePool(morpheusContext, _) >> null
-        connection.id == 55L
-        created.type.is(groupType)
-        created.category == 'harvester.cloud.7'
-        created.uuid ==~ /[0-9a-f-]{36}/
-        created.serviceToken == 'token-a:b'
-        created.serviceUrl == 'https://10.0.0.10'
-        HpeHarvesterClusterProvider.isCloudManaged(created)
+        connection.id == -7L
+        c.getConfigProperty(HarvesterConnections.CONFIG_CONNECTION_ID) == '-7'
+        connection.category == 'harvester.cloud.7'
+        connection.serviceToken == 'token-a:b'
+        connection.serviceUrl == 'https://10.0.0.10'
+        HpeHarvesterClusterProvider.isCloudManaged(connection)
     }
 
-    def "ensureConnection updates an existing record only when something changed"() {
+    def "ensureConnection uses the stored key without saving the cloud again"() {
         given:
-        def existing = new ComputeServerGroup(id: 55L, name: 'harv', serviceUrl: 'https://10.0.0.10', serviceToken: 'token-a:b')
-        existing.setConfigProperty(HarvesterConstants.CONFIG_MANAGED_BY_CLOUD, true)
-        existing.setConfigProperty('importExisting', 'on')
+        def cloudService = Mock(MorpheusSynchronousCloudService)
+        services.getCloud() >> cloudService
+        GroovySpy(DBUtils, global: true)
+        DBUtils.createDefaultResourcePool(_, _) >> null
 
         when:
-        provider.ensureConnection(cloud([apiKey: newKey, importExisting: 'on']))
+        def connection = provider.ensureConnection(cloud([apiKey: 'token-a:b', harvesterConnectionId: '55']))
 
         then:
-        1 * clusterService.find(_) >> existing
-        saves * clusterService.save(existing) >> existing
-        0 * clusterService.create(_)
+        1 * clusterService.find(_) >> null
+        0 * cloudService.save(_)
+        connection.id == 55L
+    }
+
+    def "ensureConnection keeps the id of the old cluster record and then removes the record"() {
+        given:
+        def cloudService = Mock(MorpheusSynchronousCloudService)
+        def poolService = Mock(MorpheusSynchronousCloudPoolService)
+        def serverService = Mock(MorpheusSynchronousComputeServerService)
+        services.getCloud() >> cloudService
+        services.getComputeServer() >> serverService
+        cloudService.getPool() >> poolService
+        GroovySpy(DBUtils, global: true)
+        DBUtils.createDefaultResourcePool(_, _) >> null
+        def legacy = new ComputeServerGroup(id: 55L, name: 'harv')
+        def pool = new CloudPool(name: 'harv', serverGroup: legacy, refType: HarvesterConstants.COMPUTE_SERVER_GROUP, refId: 55L)
+        def server = new ComputeServer(name: 'node1', serverGroup: legacy)
+        def c = cloud([apiKey: 'token-a:b'])
+        def saved = cloud([apiKey: 'token-a:b', harvesterConnectionId: '55'])
+
+        when:
+        def connection = provider.ensureConnection(c)
+
+        then:
+        1 * clusterService.find(_) >> legacy
+        1 * cloudService.save(c) >> c
+        1 * cloudService.get(7L) >> saved
+        1 * poolService.list(_) >> [pool]
+        1 * poolService.save(pool) >> pool
+        1 * serverService.list(_) >> [server]
+        1 * serverService.bulkSave([server]) >> null
+        1 * clusterService.remove(legacy) >> true
+        connection.id == 55L
+        c.getConfigProperty(HarvesterConnections.CONFIG_CONNECTION_ID) == '55'
+        pool.serverGroup == null
+        pool.refType == HarvesterConstants.COMPUTE_ZONE
+        pool.refId == 7L
+        server.serverGroup == null
+    }
+
+    @Unroll
+    def "the old cluster record stays while the cloud's stored key is #stored"() {
+        given:
+        def cloudService = Mock(MorpheusSynchronousCloudService)
+        services.getCloud() >> cloudService
+        def legacy = new ComputeServerGroup(id: 55L, name: 'harv')
+
+        when:
+        provider.retireLegacyConnection(legacy, cloud([:]))
+
+        then:
+        1 * cloudService.get(7L) >> cloud(stored == null ? [:] : [harvesterConnectionId: stored])
+        0 * clusterService.remove(_)
 
         where:
-        newKey      || saves
-        'token-a:b' || 0
-        'token-c:d' || 1
+        stored << [null, '-7', '56']
+    }
+
+    def "a failed delete of the old cluster record is only logged"() {
+        given:
+        def cloudService = Mock(MorpheusSynchronousCloudService)
+        def poolService = Mock(MorpheusSynchronousCloudPoolService)
+        def serverService = Mock(MorpheusSynchronousComputeServerService)
+        services.getCloud() >> cloudService
+        services.getComputeServer() >> serverService
+        cloudService.getPool() >> poolService
+        cloudService.get(7L) >> cloud([harvesterConnectionId: '55'])
+        poolService.list(_) >> []
+        serverService.list(_) >> []
+        def legacy = new ComputeServerGroup(id: 55L, name: 'harv')
+
+        when:
+        provider.retireLegacyConnection(legacy, cloud([:]))
+
+        then:
+        1 * clusterService.remove(legacy) >> { throw new RuntimeException('constraint') }
+        noExceptionThrown()
     }
 
     def "refresh marks the cloud offline when Harvester can't be reached"() {
         given:
-        def existing = new ComputeServerGroup(id: 55L, name: 'harv', serviceUrl: 'https://10.0.0.10', serviceToken: 'token-a:b')
-        clusterService.find(_) >> existing
-        clusterService.save(_) >> existing
+        clusterService.find(_) >> null
+        GroovySpy(DBUtils, global: true)
+        DBUtils.createDefaultResourcePool(_, _) >> null
         GroovySpy(HpeHarvesterCloudProvider, global: true, constructorArgs: [plugin, morpheusContext])
         HpeHarvesterCloudProvider.checkConnection(_) >> 'Harvester rejected the credentials.'
 
         when:
-        def response = provider.refresh(cloud([apiKey: 'token-a:b']))
+        def response = provider.refresh(cloud([apiKey: 'token-a:b', harvesterConnectionId: '55']))
 
         then:
         !response.success
@@ -336,9 +415,9 @@ class HpeHarvesterCloudProviderSpec extends Specification {
 
     def "refresh runs the inventory sync"() {
         given:
-        def existing = new ComputeServerGroup(id: 55L, name: 'harv', serviceUrl: 'https://10.0.0.10', serviceToken: 'token-a:b')
-        clusterService.find(_) >> existing
-        clusterService.save(_) >> existing
+        clusterService.find(_) >> null
+        GroovySpy(DBUtils, global: true)
+        DBUtils.createDefaultResourcePool(_, _) >> null
         GroovySpy(HpeHarvesterCloudProvider, global: true, constructorArgs: [plugin, morpheusContext])
         HpeHarvesterCloudProvider.checkConnection(_) >> null
         HpeHarvesterCloudProvider.isClusterHealthOn(_) >> false
@@ -346,16 +425,18 @@ class HpeHarvesterCloudProviderSpec extends Specification {
         def sync = Mock(HarvesterInventorySync, constructorArgs: [null, null, false])
 
         when:
-        def response = provider.refresh(cloud([apiKey: 'token-a:b', importExisting: 'off']))
+        def response = provider.refresh(cloud([apiKey: 'token-a:b', importExisting: 'off', harvesterConnectionId: '55']))
 
         then:
-        1 * new HarvesterInventorySync(plugin, existing, false) >> sync
+        1 * new HarvesterInventorySync(plugin, { it.id == 55L && it.serviceToken == 'token-a:b' }, false) >> sync
+        0 * clusterService.create(_)
+        0 * clusterService.save(_)
         // the global spy and the mock both record execute(), so only check that it ran
         (1.._) * sync.execute()
         response.success
     }
 
-    def "deleteCloud removes the connection record"() {
+    def "deleteCloud removes the old cluster record"() {
         given:
         def existing = new ComputeServerGroup(id: 55L, name: 'harv')
         GroovySpy(HpeHarvesterClusterProvider, global: true, constructorArgs: [plugin, morpheusContext])
@@ -372,12 +453,18 @@ class HpeHarvesterCloudProviderSpec extends Specification {
         response.success
     }
 
-    def "deleteCloud succeeds when there is no connection record"() {
+    def "deleteCloud cleans up with the in-memory connection when there is no cluster record"() {
+        given:
+        GroovySpy(HpeHarvesterClusterProvider, global: true, constructorArgs: [plugin, morpheusContext])
+        def clusterProvider = Mock(HpeHarvesterClusterProvider, constructorArgs: [plugin, morpheusContext])
+
         when:
-        def response = provider.deleteCloud(cloud([:]))
+        def response = provider.deleteCloud(cloud([harvesterConnectionId: '-7']))
 
         then:
         1 * clusterService.find(_) >> null
+        1 * new HpeHarvesterClusterProvider(plugin, morpheusContext) >> clusterProvider
+        1 * clusterProvider.deleteCluster({ it.id == -7L }) >> ServiceResponse.success()
         0 * clusterService.remove(_)
         response.success
     }
@@ -422,13 +509,12 @@ class HpeHarvesterCloudProviderSpec extends Specification {
         def api = Mock(HarvesterApiClient)
         new HarvesterApiClient(_) >> api
         def pool = new CloudPool(name: 'team-a')
-        def c = cloud([:])
+        def c = cloud([harvesterConnectionId: '55'])
 
         when:
         def response = provider.createCloudPool(c, pool)
 
         then:
-        1 * clusterService.find(_) >> connection()
         1 * api.post(HarvesterConstants.HARVESTER_API_V1_NAMESPACES, { it.metadata.name == 'team-a' && it.kind == 'Namespace' }) >>
                 ServiceResponse.success([metadata: [name: 'team-a', uid: 'uid-123']])
         response.success
@@ -447,23 +533,19 @@ class HpeHarvesterCloudProviderSpec extends Specification {
         GroovySpy(HarvesterApiClient, global: true, constructorArgs: [null])
         def api = Mock(HarvesterApiClient)
         new HarvesterApiClient(_) >> api
-        clusterService.find(_) >> connection()
         api.post(_, _) >> new ServiceResponse(success: false, errorCode: '409')
 
         when:
-        def response = provider.createCloudPool(cloud([:]), new CloudPool(name: 'team-a'))
+        def response = provider.createCloudPool(cloud([harvesterConnectionId: '55']), new CloudPool(name: 'team-a'))
 
         then:
         !response.success
         response.msg.contains('already exists')
     }
 
-    def "createCloudPool needs a synced cloud"() {
-        given:
-        clusterService.find(_) >> null
-
+    def "createCloudPool needs the cloud's Harvester URL"() {
         expect:
-        !provider.createCloudPool(cloud([:]), new CloudPool(name: 'team-a')).success
+        !provider.createCloudPool(cloud([:], [serviceUrl: null]), new CloudPool(name: 'team-a')).success
     }
 
     @Unroll

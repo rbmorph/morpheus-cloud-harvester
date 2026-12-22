@@ -9,6 +9,7 @@ import com.hpe.morpheus.harvester.plugin.provision.VirtualMachineDeletion
 import com.hpe.morpheus.harvester.plugin.provision.VirtualMachineReconfigure
 import com.hpe.morpheus.harvester.plugin.sync.HarvesterInventorySync
 import com.hpe.morpheus.harvester.plugin.utils.DBUtils
+import com.hpe.morpheus.harvester.plugin.utils.HarvesterConnections
 import com.hpe.morpheus.harvester.plugin.utils.HarvesterConstants
 import com.morpheusdata.core.MorpheusContext
 import com.morpheusdata.core.Plugin
@@ -310,48 +311,98 @@ class HpeHarvesterCloudProvider implements CloudProvider {
         return "${HarvesterConstants.CATEGORY_CLOUD_CLUSTER_PREFIX}${cloud.id}".toString()
     }
 
+    /**
+     * The cloud's Harvester connection (URL, credentials, settings), built from the cloud itself. Nothing is saved:
+     * the plugin adds no cluster to Morpheus.
+     */
     ComputeServerGroup findConnection(Cloud cloud) {
-        return context.services.cluster.find(new DataQuery().withFilters(
-                new DataFilter('category', connectionCategory(cloud))
-        ))
+        return HarvesterConnections.forCloud(context, cloud)
     }
 
     /**
-     * Returns the cloud's Harvester connection record, creating it on first use and keeping its URL, credentials
-     * and settings in step with the cloud.
+     * The connection record earlier versions saved for this cloud (a Morpheus cluster, shown under Infrastructure >
+     * Clusters), while it still exists.
+     */
+    ComputeServerGroup findLegacyConnection(Cloud cloud) {
+        if (!cloud?.id) {
+            return null
+        }
+        try {
+            return context.services.cluster.find(new DataQuery().withFilters(
+                    new DataFilter('category', connectionCategory(cloud))
+            ))
+        } catch (Exception e) {
+            log.warn("Harvester: unable to look for the old connection record of cloud ${cloud.name}: ${e.message}")
+            return null
+        }
+    }
+
+    /**
+     * Returns the cloud's Harvester connection, built from the cloud's URL, credentials and settings, and makes sure
+     * its hidden cluster-wide pool exists.
+     *
+     * The first time, the connection key is stored on the cloud: the id of the cluster record earlier versions saved,
+     * so every synced record keeps matching, or the cloud's id negated for a new cloud. Once that is saved, the old
+     * record is detached and deleted (see retireLegacyConnection).
      */
     ComputeServerGroup ensureConnection(Cloud cloud) {
-        Map credentials = resolveCredentials(cloud)
-        boolean importExisting = isImportExisting(cloud)
-        ComputeServerGroup connection = findConnection(cloud)
-        if (!connection) {
-            ComputeServerGroupType groupType = context.services.cluster.type.find(new DataQuery().withFilters(
-                    new DataFilter('code', HarvesterConstants.CLUSTER_CODE)
-            ))
-            connection = new ComputeServerGroup(
-                    // Morpheus requires a uuid on every cluster record and doesn't generate one for plugin creates
-                    uuid: UUID.randomUUID().toString(),
-                    name: cloud.name,
-                    code: connectionCategory(cloud),
-                    category: connectionCategory(cloud),
-                    description: "Harvester connection for cloud ${cloud.name}".toString(),
-                    type: groupType,
-                    cloud: cloud,
-                    owner: cloud.owner ?: cloud.account,
-                    visibility: 'private',
-                    enabled: true,
-                    managed: false,
-                    discovered: false,
-                    provisionComplete: true
-            )
-            applySettings(connection, cloud, credentials, importExisting)
-            connection = context.services.cluster.create(connection)
-            log.info("Harvester: created Harvester connection ${connection?.id} for cloud ${cloud.name}")
+        ComputeServerGroup legacy = findLegacyConnection(cloud)
+        Long key = HarvesterConnections.storedKey(cloud)
+        if (!key) {
+            key = legacy?.id ?: -cloud.id
+            cloud.setConfigProperty(HarvesterConnections.CONFIG_CONNECTION_ID, key.toString())
+            context.services.cloud.save(cloud)
+            log.info("Harvester: cloud ${cloud.name} uses connection key ${key}${legacy ? ' (from its old cluster record)' : ''}")
+        }
+        ComputeServerGroup connection = HarvesterConnections.build(cloud, key, resolveCredentials(cloud), isImportExisting(cloud))
+        HarvesterConnections.remember(connection)
+        try {
             DBUtils.createDefaultResourcePool(context, connection)
-        } else if (applySettings(connection, cloud, credentials, importExisting)) {
-            connection = context.services.cluster.save(connection)
+        } catch (Exception e) {
+            log.warn("Harvester: unable to create the cluster-wide pool of cloud ${cloud.name}: ${e.message}")
+        }
+        if (legacy) {
+            retireLegacyConnection(legacy, cloud)
         }
         return connection
+    }
+
+    /**
+     * Removes the cluster record earlier versions saved for the cloud. Only once the cloud has its id stored as its
+     * connection key (so the synced records keep matching): pools and servers still linked to it are unlinked first.
+     * If Morpheus refuses the delete, it is logged and retried on the next refresh.
+     */
+    void retireLegacyConnection(ComputeServerGroup legacy, Cloud cloud) {
+        try {
+            Cloud saved = context.services.cloud.get(cloud.id)
+            if (HarvesterConnections.storedKey(saved) != legacy.id) {
+                log.warn("Harvester: keeping the old cluster record ${legacy.name} (${legacy.id}) until cloud ${cloud.name} " +
+                        "has it stored as its connection key")
+                return
+            }
+            List<CloudPool> pools = context.services.cloud.pool.list(new DataQuery().withFilters(
+                    new DataFilter('serverGroup', legacy)))
+            pools?.each { CloudPool pool ->
+                pool.serverGroup = null
+                if (pool.refType == HarvesterConstants.COMPUTE_SERVER_GROUP) {
+                    pool.refType = HarvesterConstants.COMPUTE_ZONE
+                    pool.refId = cloud.id
+                }
+                context.services.cloud.pool.save(pool)
+            }
+            List<ComputeServer> servers = context.services.computeServer.list(new DataQuery().withFilters(
+                    new DataFilter('serverGroup', legacy)))
+            if (servers) {
+                servers.each { it.serverGroup = null }
+                context.services.computeServer.bulkSave(servers)
+            }
+            context.services.cluster.remove(legacy)
+            log.info("Harvester: removed the old cluster record ${legacy.name} (${legacy.id}) of cloud ${cloud.name}")
+        } catch (Exception e) {
+            log.warn("Harvester: unable to remove the old cluster record ${legacy?.name} (${legacy?.id}) of cloud " +
+                    "${cloud?.name}: ${e.message}. It will be tried again on the next refresh; it can also be deleted " +
+                    "under Infrastructure > Clusters.")
+        }
     }
 
     /**
@@ -631,17 +682,22 @@ class HpeHarvesterCloudProvider implements CloudProvider {
     }
 
     /**
-     * Removes the inventory synced for this cloud and its Harvester connection record. Nothing is changed in Harvester.
+     * Removes the inventory synced for this cloud (and the cluster record of earlier versions, if it is still there).
+     * Nothing is changed in Harvester.
      */
     @Override
     ServiceResponse deleteCloud(Cloud cloudInfo) {
         log.info("Harvester: deleting cloud ${cloudInfo?.name}")
         try {
-            ComputeServerGroup connection = findConnection(cloudInfo)
+            ComputeServerGroup legacy = findLegacyConnection(cloudInfo)
+            ComputeServerGroup connection = legacy ?: findConnection(cloudInfo)
             if (connection) {
                 new HpeHarvesterClusterProvider(this.@plugin, this.@context).deleteCluster(connection)
-                context.services.cluster.remove(connection)
             }
+            if (legacy) {
+                context.services.cluster.remove(legacy)
+            }
+            HarvesterConnections.forget(cloudInfo?.id)
             return ServiceResponse.success()
         } catch (Exception e) {
             log.error("Harvester: error deleting cloud ${cloudInfo?.name}: ${e.message}", e)
@@ -742,8 +798,8 @@ class HpeHarvesterCloudProvider implements CloudProvider {
         }
         try {
             ComputeServerGroup connection = findConnection(cloud)
-            if (!connection) {
-                return ServiceResponse.error('This cloud has not synced with Harvester yet. Refresh the cloud and try again.', null, cloudPool)
+            if (!connection?.serviceUrl) {
+                return ServiceResponse.error('This cloud has no Harvester API URL yet. Edit the cloud and try again.', null, cloudPool)
             }
             HarvesterApiClient apiClient = new HarvesterApiClient(connection)
             ServiceResponse response = apiClient.post(HarvesterConstants.HARVESTER_API_V1_NAMESPACES,

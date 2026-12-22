@@ -134,19 +134,31 @@ Add the cloud to a group (**Infrastructure > Groups**) as with any cloud. Then p
 
 ## How the cloud works
 
-### The connection record
+### The connection (no cluster in Morpheus)
 
-Each Harvester cloud has one hidden connection record, a Morpheus `ComputeServerGroup` of type
-`harvester-cluster`. It holds the API URL, the credentials and the sync state. The cloud creates, updates and
-removes it, and it can appear under **Infrastructure > Clusters** with the cloud's name. **Don't edit or delete
-it.** Harvester is a cloud only: there is no "Add Cluster > Harvester" option.
+The plugin adds **nothing under Infrastructure > Clusters**. The Harvester connection (API URL, credentials,
+Inventory Existing Instances) is built in memory from the cloud's own settings whenever it's needed. Harvester is
+a cloud only: there is no "Add Cluster > Harvester" option.
+
+Synced records carry a **connection id** in their category (see [Internal identifiers](#internal-identifiers)).
+It's stored on the cloud as the config value `harvesterConnectionId`:
+
+- **New cloud:** the cloud's id negated (cloud 12 → `-12`).
+- **Cloud from an earlier version:** the id of the cluster record earlier versions saved, so every synced
+  record keeps matching. On the first refresh after the upgrade the plugin stores that id on the cloud, unlinks
+  pools and hosts from the old record and deletes it. If Morpheus refuses the delete, the plugin logs a warning
+  and tries again on the next refresh; the record can also be deleted by hand under **Infrastructure > Clusters**
+  once `harvesterConnectionId` is set on the cloud.
+
+Don't change `harvesterConnectionId`: the synced records would no longer match the cloud.
 
 ### Refresh cycle
 
 On every cloud refresh (Morpheus's cloud refresh interval, 5 minutes by default, or **Refresh** on the cloud
 page), the plugin:
 
-1. Makes sure the connection record matches the cloud's settings (URL, credentials, Inventory Existing Instances).
+1. Builds the connection from the cloud's settings (URL, credentials, Inventory Existing Instances), and removes the
+   cluster record of an earlier version if there is one.
 2. Checks the connection. If it fails, the cloud is marked **offline** with the error, and nothing else runs.
 3. Syncs, in this order:
 
@@ -806,8 +818,8 @@ its VM from the instance page, or find it under **Infrastructure > Compute**.
 
 Every Harvester host (**Infrastructure > Compute > Hosts**, the cloud's Harvester nodes) has a **Harvester Console**
 tab: a command line for running kubectl-style commands against the whole Harvester cluster, with the output shown
-above it. A plugin can't add a tab to the cloud's own page, and the connection record listed under Clusters doesn't
-open as a normal cluster, so the console is on the hosts; it's the same cluster from any of them.
+above it. A plugin can't add a tab to the cloud's own page, and the plugin adds no cluster to Morpheus, so the console is on
+the hosts; it's the same cluster from any of them.
 
 It's a **built-in subset of kubectl**, not the kubectl binary: the plugin reads the command and makes the matching
 Kubernetes API calls through the cloud's Harvester connection (the same URL and credentials as the sync). Nothing is
@@ -896,7 +908,7 @@ These are useful when searching the Morpheus database, API or logs.
 
 | Record | Category / code | Notes |
 |---|---|---|
-| Connection record (ComputeServerGroup) | category & code `harvester.cloud.<cloud id>` | Config `managedByCloud: true`, `importExisting` |
+| Connection (in memory, not saved) | category `harvester.cloud.<cloud id>` | Its id, the connection id, is the cloud config value `harvesterConnectionId` |
 | Hidden cluster pool | `harvester.cluster.<connection id>` | |
 | Namespace pools | `harvester.namespace.cluster.<connection id>` | Type `default` |
 | Hosts | `harvester.node.cluster.<connection id>` | `serverType: hypervisor` |
@@ -1043,10 +1055,11 @@ artifact and makes no release.
 | Path | Contents |
 |---|---|
 | `HpeHarvesterPlugin.groovy` | Plugin entry point: registers providers, the YAML tab, its endpoints and the permission |
-| `HpeHarvesterCloudProvider.groovy` | Cloud type: settings, connection record, refresh, pools (namespaces) |
+| `HpeHarvesterCloudProvider.groovy` | Cloud type: settings, connection, refresh, pools (namespaces) |
 | `HpeHarvesterProvisionProvider.groovy` | Provision type: provisioning, power, resize, console, convert to managed |
 | `HpeHarvesterDatastoreTypeProvider.groovy` | Disk create/delete on datastores |
 | `HpeHarvesterClusterProvider.groovy` | Internal: cleanup of a cloud's synced data (not registered as a cluster type) |
+| `utils/HarvesterConnections.groovy` | Builds and finds a cloud's in-memory Harvester connection |
 | `auth/` | API key / login handling and token renewal |
 | `apihelper/` | Harvester API client and per-resource helpers, including storage capacity |
 | `sync/` | One class per synced resource, plus `HarvesterInventorySync` (order) and `VmTagsSync` (labels ↔ tags) |

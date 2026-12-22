@@ -2,6 +2,7 @@
 
 package com.hpe.morpheus.harvester.plugin.provision
 
+import com.hpe.morpheus.harvester.plugin.utils.HarvesterConnections
 import com.hpe.morpheus.harvester.plugin.apihelper.HarvesterApiClient
 import com.hpe.morpheus.harvester.plugin.apihelper.VmSnapshotApiHelper
 import com.hpe.morpheus.harvester.plugin.utils.CommonUtils
@@ -304,13 +305,12 @@ class VirtualMachineSnapshots {
         if (server) {
             String id = CommonUtils.getServerGroupId(server, morpheusContext)?.toString()
             if (id?.isLong()) {
-                ComputeServerGroup group = morpheusContext.services.cluster.get(id.toLong())
+                ComputeServerGroup group = HarvesterConnections.byId(morpheusContext, (id.toLong()) as Long)
                 if (group) return group
             }
         }
         if (cloudId) {
-            ComputeServerGroup group = morpheusContext.services.cluster.find(new DataQuery().withFilters(
-                    new DataFilter('category', "${HarvesterConstants.CATEGORY_CLOUD_CLUSTER_PREFIX}${cloudId}".toString())))
+            ComputeServerGroup group = HarvesterConnections.forCloudId(morpheusContext, cloudId)
             if (group) return group
         }
         throw new IllegalStateException('Harvester connection not found')

@@ -2,6 +2,7 @@
 
 package com.hpe.morpheus.harvester.plugin.provision
 
+import com.hpe.morpheus.harvester.plugin.utils.HarvesterConnections
 import com.hpe.morpheus.harvester.plugin.apihelper.HarvesterApiClient
 import com.hpe.morpheus.harvester.plugin.utils.CommonUtils
 import com.hpe.morpheus.harvester.plugin.utils.DBUtils
@@ -53,7 +54,7 @@ class VirtualMachineDeletion {
 
             log.info "Removing VM: ${vmName} from namespace: ${namespace} with UUID: ${vmUuid}"
             def serverGroupId = CommonUtils.getServerGroupId(server, morpheusContext)
-            ComputeServerGroup serverGroup = serverGroupId ? morpheusContext.services.cluster.get(serverGroupId.toLong()) : null
+            ComputeServerGroup serverGroup = serverGroupId ? HarvesterConnections.byId(morpheusContext, (serverGroupId.toLong()) as Long) : null
             if (!serverGroup) {
                 log.error "No server group found for VM ${vmName}"
                 return failOrSkip(force, vmName, "the Harvester connection for the VM was not found. Use Force Delete to remove it from Morpheus only")
