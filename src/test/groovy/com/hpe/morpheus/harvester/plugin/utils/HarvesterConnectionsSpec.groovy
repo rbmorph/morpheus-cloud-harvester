@@ -64,8 +64,13 @@ class HarvesterConnectionsSpec extends Specification {
     }
 
     def "forCloud builds the connection and skips clouds of another type"() {
-        expect:
+        expect: "connections are cached by cloud id, so each check starts with an empty cache"
         HarvesterConnections.forCloud(context, cloud([apiKey: 'token-a:b', harvesterConnectionId: '55'])).id == 55L
+
+        when:
+        HarvesterConnections.clearCache()
+
+        then:
         HarvesterConnections.forCloud(context, cloud([apiKey: 'token-a:b'], 'other')) == null
         HarvesterConnections.forCloud(context, null) == null
     }

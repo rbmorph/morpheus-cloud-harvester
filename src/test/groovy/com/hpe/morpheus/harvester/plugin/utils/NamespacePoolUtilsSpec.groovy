@@ -135,6 +135,7 @@ class NamespacePoolUtilsSpec extends Specification {
         services.getCloud() >> cloudService
         def cloud = new Cloud(); cloud.id = 7L
         def stored = new Cloud(name: 'harv', serviceUrl: 'https://10.0.0.10'); stored.id = 7L
+        stored.cloudType = new com.morpheusdata.model.CloudType(code: HarvesterConstants.CLOUD_PROVIDER_CODE)
         stored.accountCredentialLoaded = true
         stored.setConfigMap([apiKey: 'token-a:b', harvesterConnectionId: '55'])
         def pool = new CloudPool(name: 'other', category: 'something.else', cloud: cloud)
