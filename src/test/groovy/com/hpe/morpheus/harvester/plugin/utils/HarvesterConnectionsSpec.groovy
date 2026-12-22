@@ -85,11 +85,12 @@ class HarvesterConnectionsSpec extends Specification {
         given:
         def legacy = new ComputeServerGroup(id: 55L)
 
-        expect:
-        HarvesterConnections.byId(context, 55L).is(legacy)
+        when:
+        def connection = HarvesterConnections.byId(context, 55L)
 
-        and:
+        then:
         1 * clusterService.get(55L) >> legacy
+        connection.is(legacy)
     }
 
     def "byId finds the cloud that kept an old record's id once the record is gone"() {
